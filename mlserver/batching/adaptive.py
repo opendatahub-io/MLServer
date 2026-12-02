@@ -1,10 +1,11 @@
 import asyncio
+from contextlib import contextmanager
 from contextvars import ContextVar
 from time import monotonic
 
 from asyncio import Future, Queue, wait_for, Task
 from functools import partial, wraps
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any
 
 from fastapi import status
@@ -101,12 +102,27 @@ class AdaptiveBatcher:
         req: InferenceRequest,
     ) -> tuple[str, Awaitable[InferenceResponse]]:
         internal_id = generate_uuid()
-        self._batch_queue_monitor()
-        await self._requests.put((internal_id, req))
 
+        # Create the response future before admission can block: a
+        # cancel that arrives while the queue is full must find a
+        # cancellable future, not just an ID mapping that gets removed
+        # without effect while the request still runs once admitted.
         loop = asyncio.get_running_loop()
         async_response = loop.create_future()
         self._async_responses[internal_id] = async_response
+
+        try:
+            # The monitor runs inside the admission try: it touches
+            # metric context that a direct (non-server) caller may not
+            # have set, and its failure must clean up the registrations
+            # above instead of leaking them.
+            self._batch_queue_monitor()
+            await self._requests.put((internal_id, req))
+        except BaseException:
+            # Admission failed or was cancelled: the request will never
+            # run, so the future must not leak.
+            self._async_responses.pop(internal_id, None)
+            raise
 
         return internal_id, async_response
 
@@ -211,7 +227,15 @@ class AdaptiveBatcher:
                 pass
 
             if to_batch:
-                yield BatchedRequests(to_batch)
+                # Drop requests cancelled while queued (remote eviction):
+                # a done future means nobody is waiting for the result.
+                live = {}
+                for internal_id, queued_request in to_batch.items():
+                    future = self._async_responses.get(internal_id)
+                    if future is not None and not future.done():
+                        live[internal_id] = queued_request
+                if live:
+                    yield BatchedRequests(live)
 
     async def _get_request(self, timeout: float) -> tuple[str, InferenceRequest]:
         if not self._requests.empty():
@@ -238,6 +262,48 @@ def adaptive_batching(f: Callable[[InferenceRequest], Awaitable[InferenceRespons
     return _inner
 
 
+@contextmanager
+def streaming_bypass() -> Iterator[None]:
+    """Hold the adaptive-batching bypass for the current task.
+
+    Marks the current asyncio task as serving a single-shot stream so
+    the batcher-wrapped ``predict`` runs the model directly instead of
+    joining a batch. Used by the single-shot ``/infer_stream``
+    shortcut; the streaming wrapper holds the same mark per event.
+    """
+    token = _AdaptiveBatcherStreamingTask.set(asyncio.current_task())
+    try:
+        yield
+    finally:
+        _AdaptiveBatcherStreamingTask.reset(token)
+
+
+def is_streaming_bypass_active() -> bool:
+    """Whether the current task holds the batcher bypass mark."""
+    return _AdaptiveBatcherStreamingTask.get() is asyncio.current_task()
+
+
+async def _bypass_aiter(
+    stream: AsyncIterator[InferenceResponse],
+) -> AsyncIterator[InferenceResponse]:
+    """Iterate a stream with the batcher bypass held across each
+    ``anext`` — the fallback's ``predict`` dispatch sees the mark.
+
+    Async generators resume in the consumer's context, so the mark
+    must be (re)applied around each advance, not held across yields.
+    """
+    while True:
+        token = _AdaptiveBatcherStreamingTask.set(asyncio.current_task())
+        try:
+            response = await anext(stream)
+        except StopAsyncIteration:
+            return
+        finally:
+            _AdaptiveBatcherStreamingTask.reset(token)
+
+        yield response
+
+
 def not_implemented_warning(
     f: Callable[[AsyncIterator[InferenceRequest]], AsyncIterator[InferenceResponse]],
 ):
@@ -258,15 +324,7 @@ def not_implemented_warning(
     ) -> AsyncIterator[InferenceResponse]:
         stream = aiter(f(payload))
         try:
-            while True:
-                token = _AdaptiveBatcherStreamingTask.set(asyncio.current_task())
-                try:
-                    response = await anext(stream)
-                except StopAsyncIteration:
-                    return
-                finally:
-                    _AdaptiveBatcherStreamingTask.reset(token)
-
+            async for response in _bypass_aiter(stream):
                 yield response
         finally:
             token = _AdaptiveBatcherStreamingTask.set(asyncio.current_task())
@@ -293,8 +351,18 @@ def _get_batcher(f: Callable) -> AdaptiveBatcher:
 
 
 def _get_model(f: Callable) -> MLModel:
-    wrapped_f = get_wrapped_method(f)
-    if not hasattr(wrapped_f, "__self__"):
-        raise InvalidBatchingMethod(wrapped_f.__name__, reason="method is not bound")
-
-    return getattr(wrapped_f, "__self__")
+    # Walk the __wrapped__ chain but keep any binding found on the way:
+    # a bound method of a decorated function (e.g. @decode_args) still
+    # identifies its model, while parallelised custom handlers are
+    # unbound closures wrapping the model's bound methods.
+    current = f
+    name = getattr(current, "__name__", "method")
+    while current is not None:
+        if hasattr(current, "__self__"):
+            return current.__self__
+        wrapped = getattr(current, "__wrapped__", None)
+        if wrapped is None:
+            break
+        current = wrapped
+        name = getattr(current, "__name__", name)
+    raise InvalidBatchingMethod(name, reason="method is not bound")

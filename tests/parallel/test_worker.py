@@ -138,3 +138,35 @@ async def test_worker_env(
     assert response.outputs[0].name == "sklearn_version"
     [sklearn_version] = StringCodec.decode_output(response.outputs[0])
     assert sklearn_version == "1.6.1"
+
+
+def _worker_registry_hooks(frontend_workers: int):
+    """Construct a worker's registry hooks for the given frontend count."""
+    from mlserver.settings import Settings
+
+    # Zmq is required in the supervised topology (settings validation);
+    # the endpoints only need to be well-formed strings at construction —
+    # nothing binds in __inner_init__.
+    settings = Settings(
+        parallel_workers=1,
+        parallel_inference_transport="zmq",
+        frontend_workers=frontend_workers,
+    )
+    responses: Queue = Queue()  # type: ignore[type-arg]
+    setattr(responses, "_zmq_reply_endpoints", ["ipc:///tmp/test-worker-hooks"])
+    worker = Worker(settings, responses)
+    worker._prepare_queues()
+    worker.__inner_init__()
+    return worker._model_registry
+
+
+def test_worker_never_installs_batcher():
+    """The batcher runs in the frontend processes for every topology
+    (the main process at frontend_workers=0), so the worker's registry
+    never installs batching hooks."""
+    from mlserver.batching import load_batching, unload_batching
+
+    for frontend_workers in (0, 2):
+        registry = _worker_registry_hooks(frontend_workers=frontend_workers)
+        assert load_batching not in registry._on_model_load
+        assert unload_batching not in registry._on_model_unload

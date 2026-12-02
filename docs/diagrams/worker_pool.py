@@ -28,17 +28,25 @@ with Diagram(
     clients = Users("Inference Requests")
 
     with Cluster(
-        "Main Process", graph_attr={"bgcolor": "#E8F4FD", "pencolor": "#4A90D9"}
+        "Main Process (or a Frontend at frontend_workers >= 2)",
+        graph_attr={"bgcolor": "#E8F4FD", "pencolor": "#4A90D9"},
     ):
         rest = FastAPI("REST :8080")
         grpc = Server("gRPC :8081")
         dataplane = Rack("DataPlane")
         parallel_model = Rack("ParallelModel\n(proxy)")
-        dispatcher = Rack("Dispatcher")
+        batcher = Rack(
+            "Adaptive Batcher\n(merges requests; the direct\nserver runs it here too)"
+        )
+        dispatcher = Rack(
+            "Dispatcher\n(least-in-flight routing\nwithin each model's pool)"
+        )
 
-        with Cluster("Request / Response Queues"):
-            req_queue = Storage("Request Queue\n(multiprocessing)")
-            resp_queue = Storage("Response Queue\n(multiprocessing)")
+        with Cluster("IPC (parallel_inference_transport)"):
+            req_channel = Storage("Per-worker request channel\n(queue or ZeroMQ PUSH)")
+            resp_channel = Storage(
+                "Response channel\n(shared queue, or per-frontend\nZeroMQ PULL)"
+            )
 
     with Cluster(
         "Worker Process 1", graph_attr={"bgcolor": "#F0FFF0", "pencolor": "#7ED321"}
@@ -69,35 +77,37 @@ with Diagram(
     rest >> Edge(color="#4A90D9") >> dataplane
     grpc >> Edge(color="#2C5F8A") >> dataplane
 
-    # DataPlane → ParallelModel → Dispatcher
+    # DataPlane → ParallelModel → Dispatcher (batched models via the batcher)
     dataplane >> Edge(label="infer()", color="#7ED321") >> parallel_model
+    parallel_model >> Edge(label="predict()", color="#7ED321") >> batcher
     parallel_model >> Edge(label="predict()", color="#7ED321") >> dispatcher
+    batcher >> Edge(label="formed batches", color="#7D3C98") >> dispatcher
 
-    # Dispatcher → Queues
+    # Dispatcher → request channels
     (
         dispatcher
         >> Edge(label="enqueue request", color="#F5A623", style="bold")
-        >> req_queue
+        >> req_channel
     )
 
-    # Queues → Workers (fan-out)
-    req_queue >> Edge(label="dequeue", color="#F5A623") >> worker1_loop
-    req_queue >> Edge(label="dequeue", color="#F5A623") >> worker2_loop
-    req_queue >> Edge(label="dequeue", color="#F5A623") >> worker3_loop
+    # Request channels → Workers (fan-out)
+    req_channel >> Edge(label="dequeue", color="#F5A623") >> worker1_loop
+    req_channel >> Edge(label="dequeue", color="#F5A623") >> worker2_loop
+    req_channel >> Edge(label="dequeue", color="#F5A623") >> worker3_loop
 
-    # Workers process
+    # Workers execute the model
     worker1_loop >> Edge(color="#7ED321") >> worker1_model
     worker2_loop >> Edge(color="#7ED321") >> worker2_model
     worker3_loop >> Edge(color="#7ED321") >> worker3_model
 
-    # Workers → Response Queue (fan-in)
-    worker1_loop >> Edge(label="result", color="#D0021B") >> resp_queue
-    worker2_loop >> Edge(label="result", color="#D0021B") >> resp_queue
-    worker3_loop >> Edge(label="result", color="#D0021B") >> resp_queue
+    # Workers → response channel (fan-in; replies routed per frontend)
+    worker1_loop >> Edge(label="result", color="#D0021B") >> resp_channel
+    worker2_loop >> Edge(label="result", color="#D0021B") >> resp_channel
+    worker3_loop >> Edge(label="result", color="#D0021B") >> resp_channel
 
     # Response back to dispatcher
     (
-        resp_queue
+        resp_channel
         >> Edge(label="return result", color="#D0021B", style="bold")
         >> dispatcher
     )

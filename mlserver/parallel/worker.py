@@ -26,6 +26,7 @@ from ..context import model_context
 from ..types import InferenceRequest
 from ..env import Environment
 from ..errors import ModelNotFound
+from ..batching.adaptive import _AdaptiveBatcherStreamingTask
 
 from .messages import (
     ModelRequestMessage,
@@ -77,17 +78,33 @@ class Worker(Process):
         self._settings = settings
         self._responses = responses
         self._zmq_request_endpoint: str | None = None
-        self._zmq_reply_endpoint: str | None = None
+        self._zmq_reply_endpoints: list[str] = []
+        # Env hash of the pool that spawned this worker (set by the pool
+        # at spawn time). It travels with worker-ready broadcasts so
+        # frontends can partition routing by pool.
+        self.env_hash: str | None = None
         # Populated only inside the child; parent-side spawn owns no sockets.
         self._zmq_resources: tuple[Any, set[Any], set[Task]] | None = None
         if settings.parallel_inference_transport == "zmq":
             from .zmq import create_endpoint
 
-            reply = getattr(responses, "_zmq_reply_endpoint", None)
-            if not isinstance(reply, str) or not reply.startswith("ipc://"):
-                raise ValueError("ZeroMQ worker requires its pool's reply endpoint")
-            self._zmq_reply_endpoint = reply
-            self._zmq_request_endpoint = create_endpoint(Path(reply[6:]).parent, "q")
+            reply_endpoints = getattr(responses, "_zmq_reply_endpoints", None)
+            if reply_endpoints is None:
+                # Backward compat: single-endpoint attribute
+                single = getattr(responses, "_zmq_reply_endpoint", None)
+                if isinstance(single, str) and single.startswith("ipc://"):
+                    reply_endpoints = [single]
+            if not reply_endpoints or not all(
+                isinstance(ep, str) and ep.startswith("ipc://")
+                for ep in reply_endpoints
+            ):
+                raise ValueError("ZeroMQ worker requires its pool's reply endpoints")
+            self._zmq_reply_endpoints = reply_endpoints
+            # Request sockets live alongside the reply endpoints (the
+            # pool's or supervisor's private IPC directory).
+            self._zmq_request_endpoint = create_endpoint(
+                Path(reply_endpoints[0][6:]).parent, "q"
+            )
         self._requests: Queue[ModelRequestMessage]
         self._model_updates: Queue[ModelUpdateMessage]
         self._queues: list[Queue] = []
@@ -127,6 +144,20 @@ class Worker(Process):
         return self.__executor
 
     def run(self):
+        from ..utils import set_parent_death_signal
+
+        # Die with the supervisor/pool parent even if it is SIGKILLed.
+        # SIGKILL, not SIGTERM: the worker installs no-op handlers for
+        # the termination signals below, which would swallow a SIGTERM
+        # delivered by PR_SET_PDEATHSIG and leave the worker orphaned.
+        set_parent_death_signal(signal.SIGKILL)
+
+        # Workers can render JSON themselves (rest_worker_json): the
+        # compact-FP32 opt-in must match the serving processes.
+        from ..codecs.json import set_json_compact_floats
+
+        set_json_compact_floats(self._settings.rest_json_compact_floats)
+
         ctx = nullcontext()
         if self._env:
             ctx = self._env
@@ -162,9 +193,18 @@ class Worker(Process):
         """
         Internal __init__ method that needs to run within the worker process.
         """
+        # The adaptive batcher lives with the model at its point of
+        # execution, which is always the frontend process (the direct
+        # server at frontend_workers == 0 IS the frontend). The worker
+        # never installs batching hooks.
+        on_model_load = list(self._on_worker_load)
+        on_model_unload = list(self._on_worker_unload)
         self._model_registry = MultiModelRegistry(
-            on_model_load=self._on_worker_load,
-            on_model_unload=self._on_worker_unload,
+            # The load hooks may return a different model instance (e.g.
+            # a wrapper); downstream consumers rely on the instance the
+            # hooks return.
+            on_model_load=on_model_load,
+            on_model_unload=on_model_unload,
             model_operation_timeout=self._settings.model_operation_timeout,
         )
         self._active = True
@@ -258,39 +298,57 @@ class Worker(Process):
 
             method = getattr(model, request.method_name)
             with model_context(model.settings):
-                if (
-                    _execution_logger.isEnabledFor(logging.DEBUG)
-                    and request.method_name == "predict"
-                    and request.method_args
-                    and isinstance(request.method_args[0], InferenceRequest)
-                ):
-                    identity = {
-                        "message": request.id,
-                        "request": request.method_args[0].id,
-                        "model": model.name,
-                        "version": model.version,
-                        "pid": os.getpid(),
-                    }
+                # A single-shot stream fallback: the frontend's
+                # task-local bypass mark cannot cross IPC, so the
+                # request carries its meaning. Workers never install
+                # batchers themselves (batching lives in the frontend
+                # processes); the mark is held here defensively for
+                # any model wrapper installed through the pool's
+                # on_worker_load hooks that consults it.
+                bypass_token = None
+                if request.skip_batching:
+                    bypass_token = _AdaptiveBatcherStreamingTask.set(
+                        asyncio.current_task()
+                    )
+                try:
+                    if (
+                        _execution_logger.isEnabledFor(logging.DEBUG)
+                        and request.method_name == "predict"
+                        and request.method_args
+                        and isinstance(request.method_args[0], InferenceRequest)
+                    ):
+                        identity = {
+                            "message": request.id,
+                            "request": request.method_args[0].id,
+                            "model": model.name,
+                            "version": model.version,
+                            "pid": os.getpid(),
+                        }
 
-                    def observe(event: str) -> None:
-                        _execution_logger.debug(
-                            "worker_execution %s",
-                            json.dumps(dict(identity, event=event, ns=monotonic_ns())),
-                        )
+                        def observe(event: str) -> None:
+                            _execution_logger.debug(
+                                "worker_execution %s",
+                                json.dumps(
+                                    dict(identity, event=event, ns=monotonic_ns())
+                                ),
+                            )
 
-                    observe("started")
-                    try:
+                        observe("started")
+                        try:
+                            return_value = await method(
+                                *request.method_args, **request.method_kwargs
+                            )
+                        except BaseException:
+                            observe("raised")
+                            raise
+                        observe("returned")
+                    else:
                         return_value = await method(
                             *request.method_args, **request.method_kwargs
                         )
-                    except BaseException:
-                        observe("raised")
-                        raise
-                    observe("returned")
-                else:
-                    return_value = await method(
-                        *request.method_args, **request.method_kwargs
-                    )
+                finally:
+                    if bypass_token is not None:
+                        _AdaptiveBatcherStreamingTask.reset(bypass_token)
             return ModelResponseMessage(id=request.id, return_value=return_value)
         except (Exception, CancelledError) as e:
             logger.exception(

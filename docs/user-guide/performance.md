@@ -5,6 +5,18 @@ processing and inference IPC overhead. Each option can be enabled independently.
 Choose settings using your model, request sizes and concurrency; compare
 throughput, tail latency, CPU use and memory before adopting a configuration.
 
+## Startup Heap Freeze
+
+At startup — after settings load and before any model is created — MLServer
+calls `gc.freeze()`, moving the interpreter's import heap into the garbage
+collector's permanent generation. Request-driven collections then skip
+rescanning those objects, reducing GC pauses under load (the same pattern
+documented by Instagram's `gc.freeze` deployment and subsequent
+tail-latency write-ups). The freeze deliberately runs *before* model creation:
+frozen objects are excluded from cyclic collection, so a model frozen at
+startup could never be reclaimed after unload. The regression test
+`tests/test_model_reclamation.py` pins both the freeze and that boundary.
+
 ## Server Settings
 
 These settings apply to the whole server and belong in `settings.json` at the
@@ -14,9 +26,13 @@ root of the model repository. They can also be set with environment variables.
 | --- | --- | --- |
 | `grpc_raw_input_buffers` | `false` | `MLSERVER_GRPC_RAW_INPUT_BUFFERS` |
 | `rest_worker_json` | `false` | `MLSERVER_REST_WORKER_JSON` |
+| `rest_json_compact_floats` | `false` | `MLSERVER_REST_JSON_COMPACT_FLOATS` |
 | `rest_binary_tensor` | `false` | `MLSERVER_REST_BINARY_TENSOR` |
 | `rest_worker_binary` | `false` | `MLSERVER_REST_WORKER_BINARY` |
 | `parallel_inference_transport` | `"queue"` | `MLSERVER_PARALLEL_INFERENCE_TRANSPORT` |
+| `frontend_workers` | `0` | `MLSERVER_FRONTEND_WORKERS` |
+| `frontend_max_restarts` | `5` | `MLSERVER_FRONTEND_MAX_RESTARTS` |
+| `inference_timeout` | `null` (unbounded) | `MLSERVER_INFERENCE_TIMEOUT` |
 
 For example, the following enables all four options with two worker processes:
 
@@ -30,15 +46,8 @@ For example, the following enables all four options with two worker processes:
 }
 ```
 
-Install the optional `zmq` extra before selecting that transport. In a
-Poetry-managed application, use:
-
-```bash
-poetry add "mlserver[zmq]"
-```
-
-From an MLServer source checkout, use `poetry install -E zmq` instead. Then start
-the repository normally:
+The ZeroMQ transport ships with MLServer (`pyzmq` is a direct dependency), so
+no extra install step is needed. Start the server normally:
 
 ```bash
 poetry run mlserver start .
@@ -61,7 +70,8 @@ is server-wide, check compatibility across all models served by the instance.
 
 All inputs must have complete, correctly sized raw FP32 contents to use this
 path. Other representations and streaming use standard conversion. Models
-with batching settings recover list-based inputs before frontend batching.
+with batching settings recover list-based inputs before the batcher merges
+them (in the frontend process, where the batcher runs).
 
 ### REST JSON in Workers
 
@@ -95,68 +105,33 @@ as on the standard path.
 ### REST Binary Tensor Data
 
 `rest_binary_tensor=true` enables the KServe v2 Binary Tensor Data
-Extension on unary REST inference routes. Requests send a JSON inference
-header followed by raw tensor bytes, and responses follow the client's
-per-output binary/JSON negotiation, avoiding the construction of large
-Python float lists in the frontend in both directions.
+extension for REST inference: numeric tensors travel as raw bytes framed
+with a compact JSON header instead of JSON element lists, in both request
+and response directions. See the
+[Binary Tensor Data](./binary-tensors.md) page for the wire format,
+response negotiation, and examples.
 
-A binary request carries the length of its JSON header in the
-`Inference-Header-Content-Length` header, the `InferenceRequest` object
-in the first bytes of the body, and raw tensor data in the remainder.
-Numeric tensors arrive as flat NumPy views of the body; BYTES tensors use
-the KServe length-prefixed element framing. An output is encoded as raw
-bytes when the request-wide `binary_data_output` parameter, or that
-output's own `binary_data` parameter, selects binary; the raw data is
-appended after a JSON footer carrying a `binary_data_size` parameter per
-binary output. Outputs that negotiate JSON keep inline data, so a request
-can mix both. Malformed binary frames return `400` responses.
+`rest_worker_binary=true` (requires `rest_binary_tensor`) additionally
+forwards the raw binary frame to the model's worker unparsed and encodes
+the negotiated response there — the frontend neither parses the request
+frame nor serializes the response. As with worker JSON processing, this
+applies to unary `/infer` routes on non-batched models using parallel
+inference; batch formation needs the parsed request where the batcher
+runs (in the frontend process).
 
-Enable this only when the input codecs of models receiving binary requests
-accept NumPy-backed tensor data, such as the ONNX runtime's default NumPy
-codec — the same compatibility consideration as raw FP32 gRPC inputs.
-Because the setting is server-wide, check compatibility across all models
-served by the instance. Requests without
-`Inference-Header-Content-Length` keep the standard JSON path.
+### Compact FP32 JSON Responses
 
-Unlike worker JSON processing, binary requests remain compatible with
-models that use adaptive batching: array-backed inputs are restored to
-the public list representation before frontend batching, and mixed BYTES
-batches are normalized to per-contract elements before merging. When
-`rest_worker_json` is also enabled, JSON bodies keep the worker JSON path
-unless the request may negotiate binary outputs; binary frames always
-take the binary endpoint. The server advertises `binary_tensor_data` in
-the `extensions` list of `GET /v2` while this setting is enabled.
+`rest_json_compact_floats=true` renders FP32 tensor data on REST JSON
+responses with the shortest float32 round-trip text instead of the
+default widened float64 form — roughly 40–45% smaller response text on
+representative FP32 tensors, and slightly faster to serialize.
 
-### REST Binary Tensor Data in Workers
+This is a **wire-visible change**: the JSON text differs from the default
+rendering, while the parsed float32 values are identical. Enable it only
+when consumers compare parsed values rather than raw response text. The
+setting applies to both the frontend and the worker serializer paths;
+JSON-mode parameter dumps (datetimes, decimals, durations) are unaffected.
 
-`rest_worker_binary=true` (requires `rest_binary_tensor=true`) forwards
-binary tensor frames to the selected model's worker as raw bytes. The
-worker parses the JSON header, runs inference and encodes the negotiated
-response, distributing that CPU work across worker processes — the
-binary counterpart of worker JSON processing. Both inference IPC
-crossings carry raw bytes instead of Python float lists.
-
-This applies to unary `/infer` routes for models using parallel
-inference with `max_batch_size` and `max_batch_time` both `0`. Batched
-models, models without parallel workers and JSON requests keep frontend
-preparation; JSON bodies follow `rest_worker_json` regardless of this
-setting. Inference accounting stays owned by the frontend, including the
-worker's conversion durations, and a malformed frame returns `400` even
-when model lookup fails — matching the JSON path's error priority.
-
-### ZeroMQ Inference Transport
-
-`parallel_inference_transport="zmq"` uses local ZeroMQ IPC sockets for inference
-requests and replies when parallel inference is enabled. It requires the optional
-PyZMQ dependency provided by the `zmq` extra. Model load/unload messages continue
-to use multiprocessing queues. Pickle serialization and round-robin worker
-selection remain in use; this transport does not provide shared-memory or
-zero-copy dispatch.
-
-The JSON and gRPC conversion options work with either transport. Compare
-`"queue"` and `"zmq"` at representative loads, including low concurrency. To
-return to the default transport, set `parallel_inference_transport` to
-`"queue"` and restart.
 
 ## ONNX CUDA Settings
 

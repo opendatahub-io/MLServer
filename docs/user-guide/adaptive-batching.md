@@ -46,6 +46,25 @@ through two main parameters:
 - **Maximum batch time**, that is how much time we should wait for new
   requests until we reach our maximum batch size.
 
+### Where batching happens
+
+The batcher always runs next to the model it wraps:
+
+- With [parallel inference](./parallel-inference.md) enabled (the
+  default), the batcher lives in the **frontend processes** (the main
+  process at `frontend_workers = 0`). Each frontend's batcher merges
+  the requests it receives and dispatches the formed batch to the
+  least-busy inference worker, so batch execution spreads across the
+  whole pool. With multiple frontends, each batcher sees its own
+  frontend's traffic.
+- Without parallel inference (`parallel_workers = 0`), the batcher runs
+  in the main MLServer process alongside the model.
+
+If a client disconnects while its request is still queued for a batch,
+the request is evicted and never executed. The eviction is best-effort:
+a request that has already been merged into a running batch completes
+anyway and its (now-unobserved) reply is discarded.
+
 ### `max_batch_size`
 
 The `max_batch_size` field of the `model-settings.json` file (or
@@ -72,10 +91,10 @@ The expected values are:
 - `T`, where `T > 0`, will wait `T` seconds at most.
 - `0`, will disable adaptive batching.
 
-### Merge and split of custom paramters
+### Merge and split of custom parameters
 
 MLserver allows adding custom parameters to the `parameters` field of the requests.
-These parameters are recived as a merged list of parameters inside the server, e.g.
+These parameters are received as a merged list of parameters inside the server, e.g.
 ```python
 # request 1
 types.RequestInput(
@@ -84,7 +103,7 @@ types.RequestInput(
     datatype="BYTES",
     data=[],
     parameters=types.Parameters(
-        custom-param='value-1',
+        **{"custom-param": "value-1"},
     )
 )
 
@@ -95,12 +114,12 @@ types.RequestInput(
     datatype="BYTES",
     data=[],
     parameters=types.Parameters(
-        custom-param='value-2',
+        **{"custom-param": "value-2"},
     )
 )
 ```
 
-is recived as follows in the batched request in the server:
+is received as follows in the batched request in the server:
 ```python
 types.RequestInput(
     name="parameters-np",
@@ -108,7 +127,7 @@ types.RequestInput(
     datatype="BYTES",
     data=[],
     parameters=types.Parameters(
-        custom-param=['value-1', 'value-2'],
+        **{"custom-param": ["value-1", "value-2"]},
     )
 )
 ```

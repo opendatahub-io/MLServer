@@ -28,6 +28,15 @@ class ModelRequestMessage(Message):
     method_name: str
     method_args: list[Any] = []
     method_kwargs: dict[str, Any] = {}
+    # Index of the frontend process that dispatched this request. Workers
+    # use it to route the reply to the owning frontend's zmq endpoint.
+    # Defaults to 0 (the only frontend when frontend_workers=0).
+    frontend_id: int = 0
+    # The request originates from a single-shot stream fallback: the
+    # worker must run the model directly, bypassing the adaptive
+    # batcher (the task-local bypass mark cannot cross IPC, so its
+    # meaning is carried here explicitly).
+    skip_batching: bool = False
 
 
 class ModelResponseMessage(Message):
@@ -58,4 +67,7 @@ class ModelUpdateMessage(Message):
 
     @property
     def model_settings(self) -> ModelSettings:
-        return ModelSettings.parse_raw(self.serialised_model_settings)
+        # Same dict-path deserialisation as deserialise_model_settings:
+        # it restores the private `_source` attribute that pydantic's
+        # JSON path (and the deprecated parse_raw) drops.
+        return ModelSettings.model_validate(json.loads(self.serialised_model_settings))
