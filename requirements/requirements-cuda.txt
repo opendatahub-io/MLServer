@@ -73,9 +73,9 @@ greenlet==3.3.2 \
     --hash=sha256:647b9c092e47639913ccd993db5a2e455f90ed818f7373771bcb5dc0db2f9dfe \
     --hash=sha256:853ba60941d7f7a50f45d5fda19fe0daefea83e3f302e78df114304bb1acc003
 
-grpcio==1.85.4 \
-    --hash=sha256:477cf3e494b8e4c00955de43beebf0bd61af51cfb6d64cbdff489ca95d146085 \
-    --hash=sha256:badbc29518020e4a2802687278a46f26fc6ada10914fe72b6f3e742860af50df
+grpcio==1.86.0 \
+    --hash=sha256:133caded3751dfded179a0159961ecc38ea8c6913c25930971d8a2f07bbac3c3 \
+    --hash=sha256:8a3a2d77f6b8f15cfb5703ce221d991ed2f1863167d11a962e5dcc962096b779
 
 h11==0.16.0 \
     --hash=sha256:3068f69407cacbe356d1e7a4e0f1a22811a65b83979074de68a76b9d8b9b0ecd
@@ -146,9 +146,9 @@ orjson==3.13.0 \
 packaging==26.4 \
     --hash=sha256:95e59d2279a119c79b1be382ff5f8100907e79ba83a235e1ba715fc8e8995890
 
-pandas==3.1.1 \
-    --hash=sha256:43fc5c6ff6cfedfb150dc5185b7dd5eca630b5227d3328d39bd156168a85253e \
-    --hash=sha256:9d256c035f024fec46f8e9ac201e94b528d8885dd0fb6c4f10d4e502e797fbd2
+pandas==3.1.2 \
+    --hash=sha256:5eaf40f3ba1b83639c7c0c2b9cf8f0f68c50ceb7c68d178ecacfe3633a74e85d \
+    --hash=sha256:f5509debc022a94b6dbcda82cc9fc1810f6eb4ce508562d9c9b2d48461e3d135
 
 prometheus-client==0.26.0 \
     --hash=sha256:8bd9e4d484179f4cfb9f64b7b5c217c3581a83f2092fe6f9759c07eaa8637f38
@@ -211,8 +211,8 @@ tzdata==2026.6 \
 urllib3==2.8.0 \
     --hash=sha256:206e49ba325f9fd211d73ca75cd9cb3e735d25bba83fd584a25a9acb56347422
 
-uvicorn==0.54.0 \
-    --hash=sha256:23ba001af203588fa0914378e004d36975929eddd45428e8fda9d24d45ec04e6
+uvicorn==0.55.0 \
+    --hash=sha256:047c63d08d76222456d696d5dcac6a3df7c07f74211f41f29074b2c91b7fe1c6
 
 uvloop==0.23.0 \
     --hash=sha256:17f16b1b495e6762d4a24978046dafcd518c69416a51defa33e25a10bea75fc3 \
