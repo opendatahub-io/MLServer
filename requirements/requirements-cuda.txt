@@ -73,15 +73,15 @@ greenlet==3.3.2 \
     --hash=sha256:647b9c092e47639913ccd993db5a2e455f90ed818f7373771bcb5dc0db2f9dfe \
     --hash=sha256:853ba60941d7f7a50f45d5fda19fe0daefea83e3f302e78df114304bb1acc003
 
-grpcio==1.85.4 \
-    --hash=sha256:477cf3e494b8e4c00955de43beebf0bd61af51cfb6d64cbdff489ca95d146085 \
-    --hash=sha256:badbc29518020e4a2802687278a46f26fc6ada10914fe72b6f3e742860af50df
+grpcio==1.86.0 \
+    --hash=sha256:133caded3751dfded179a0159961ecc38ea8c6913c25930971d8a2f07bbac3c3 \
+    --hash=sha256:8a3a2d77f6b8f15cfb5703ce221d991ed2f1863167d11a962e5dcc962096b779
 
 h11==0.16.0 \
     --hash=sha256:3068f69407cacbe356d1e7a4e0f1a22811a65b83979074de68a76b9d8b9b0ecd
 
-idna==3.20 \
-    --hash=sha256:7869f36915308d614380b2a1f350ff3294daf32be1f7e28f9932f691a286468b
+idna==3.21 \
+    --hash=sha256:cb784b93077fa8457ebbb14efeb92057cfa0311b553c61fbd726ec5e67060e26
 
 ml-dtypes==0.5.4 \
     --hash=sha256:60bdfc657185d2630616fb7a3631ca0b6df08e0da700aa02df1f7c843cc8318d \
@@ -103,41 +103,41 @@ onnxruntime-gpu==1.26.0 \
     --hash=sha256:2689b09cd6074d85c3019709714b18113073933c6cce1d08612ae0a425095c81 \
     --hash=sha256:f4a8609ef1b14e41bfbf1e7fd22c6922abbb81cb0bdd90cccc6c74856411d820
 
-opentelemetry-api==1.45.2 \
-    --hash=sha256:99d7251e274a718b76e1b4c3c6e4453da2b758a68127a77813657f487c1f5713
+opentelemetry-api==1.46.1 \
+    --hash=sha256:bc116f1935d2177578a4da8e1f7289551bb1aed89746ee89a865eb594ff65354
 
-opentelemetry-exporter-otlp-common==0.66b2 \
-    --hash=sha256:0494fdfa96bf52703d8ed5ff2d3b1d321f1f0930dbefb98b72c7eae942cac57c
+opentelemetry-exporter-otlp-common==0.67b1 \
+    --hash=sha256:2fa727fe3a00558450b048bb04dad847b8713da05205fd6acfbc8ef6b4c62d2f
 
-opentelemetry-exporter-otlp-proto-common==1.45.2 \
-    --hash=sha256:95d3dacbc0fba138bacbbcc5bfe1669c501c90e65f2f4b9d5151790cde92c546
+opentelemetry-exporter-otlp-proto-common==1.46.1 \
+    --hash=sha256:1f76c62bea97614b9a4561010893e2fb0d30d8c10e6fd4621e77d4f0565b870a
 
-opentelemetry-exporter-otlp-proto-grpc==1.45.2 \
-    --hash=sha256:17a2af7eda2774c36f43e7e6d5aabe18b3edd0a58e1369e4b88630851d11c1d4
+opentelemetry-exporter-otlp-proto-grpc==1.46.1 \
+    --hash=sha256:424b874c936309918884bf670dce0b599aea7f0bd7f8f2653373bce3c00bfad5
 
-opentelemetry-instrumentation==0.66b2 \
-    --hash=sha256:aedbd158424a6ac8c3dd92a0b943b3a062dab3d1adb3c4cd809872c503530a8b
+opentelemetry-instrumentation==0.67b1 \
+    --hash=sha256:ffce63b7617d3ee010dfa89fee7466a50a7adedaf16bfe823bdf67b005867443
 
-opentelemetry-instrumentation-asgi==0.66b2 \
-    --hash=sha256:c5209a6b1a076519f01ee10fb766ebc885599be0f0010762108a55569cfdb235
+opentelemetry-instrumentation-asgi==0.67b1 \
+    --hash=sha256:dbcc41267b00fe35504a0682374ced19b5fdf3205515dcc4facdb17a7aaa2829
 
-opentelemetry-instrumentation-fastapi==0.66b2 \
-    --hash=sha256:e7eb367d97453c9471f5326379328701e55e684accd763e44033baab0d3e62cf
+opentelemetry-instrumentation-fastapi==0.67b1 \
+    --hash=sha256:c12febb04bafd4ee1bcafa5d7f647f370bbd24ddb812494350dc877c97827f4e
 
-opentelemetry-instrumentation-grpc==0.66b2 \
-    --hash=sha256:413b5ade299699120a3993eae56a167795884178b787aa22908ecc8598df8d18
+opentelemetry-instrumentation-grpc==0.67b1 \
+    --hash=sha256:874eb92ffb22a6940d8a389a0e9c5856579efcb01bef2f2739a4048325f0904a
 
-opentelemetry-proto==1.45.2 \
-    --hash=sha256:59bfe16ddb6ad724f69a0eb72ba6533603a633b9de22d6b02a25a924bae8f543
+opentelemetry-proto==1.46.1 \
+    --hash=sha256:2d03ec76cf42c3745f53b96a27bf12d09ef4a2c82a0497e27b2ccaedb2d73bbc
 
-opentelemetry-sdk==1.45.2 \
-    --hash=sha256:a839a57fea4e19722520802e4c29f44e89a8bd11658585f1f627ede85d04ff10
+opentelemetry-sdk==1.46.1 \
+    --hash=sha256:3fa16824e429974f8477c9cf050435c76dc3583103827b31d098725550a33741
 
-opentelemetry-semantic-conventions==0.66b2 \
-    --hash=sha256:f1282760869f660fca8d9e089ae12f421e3790ce7879d1d92c279644a97501e5
+opentelemetry-semantic-conventions==0.67b1 \
+    --hash=sha256:79c8d5b48b8564bbb90c15bf666559696f17d5e052e76c5139c7088751ca6a43
 
-opentelemetry-util-http==0.66b2 \
-    --hash=sha256:861fe045892896a104a6e20deacb35f8b45544dfb86d7fd0c46bd64c8b0cdda7
+opentelemetry-util-http==0.67b1 \
+    --hash=sha256:c38f7c5b94f166805517a8118349f9d481c0c721102570ed51b6c7579c290934
 
 orjson==3.13.0 \
     --hash=sha256:1320890ead814576dcf1de52f8ff6bf075b0153905416757ec1e534c568a627e \
@@ -146,9 +146,9 @@ orjson==3.13.0 \
 packaging==26.4 \
     --hash=sha256:95e59d2279a119c79b1be382ff5f8100907e79ba83a235e1ba715fc8e8995890
 
-pandas==3.1.1 \
-    --hash=sha256:43fc5c6ff6cfedfb150dc5185b7dd5eca630b5227d3328d39bd156168a85253e \
-    --hash=sha256:9d256c035f024fec46f8e9ac201e94b528d8885dd0fb6c4f10d4e502e797fbd2
+pandas==3.1.2 \
+    --hash=sha256:5eaf40f3ba1b83639c7c0c2b9cf8f0f68c50ceb7c68d178ecacfe3633a74e85d \
+    --hash=sha256:f5509debc022a94b6dbcda82cc9fc1810f6eb4ce508562d9c9b2d48461e3d135
 
 prometheus-client==0.26.0 \
     --hash=sha256:8bd9e4d484179f4cfb9f64b7b5c217c3581a83f2092fe6f9759c07eaa8637f38
@@ -171,8 +171,8 @@ pydantic-core==2.50.5 \
     --hash=sha256:5438a6ea42e8108ccaf1de225c0db55b79e5561280ecde63e80a0a7061382d09 \
     --hash=sha256:c163414b147c9024000416a5cf01ca4040926818607c0ebfdc6293ce1678470a
 
-pydantic-settings==2.16.3 \
-    --hash=sha256:d48343c4ff4fb69c7993acc978eae7972b08c47a8f33cf9214a40c61fa95449b
+pydantic-settings==2.16.4 \
+    --hash=sha256:9c652fb1c53fcd43c6989ceb061891fc449ae6429279990f684dd4f1107264ef
 
 python-dateutil==4.0.0 \
     --hash=sha256:af5e2f684b13f276383514486aa8e5d5a814cee32348ed1c400450fb5277c977
@@ -211,8 +211,8 @@ tzdata==2026.6 \
 urllib3==2.8.0 \
     --hash=sha256:206e49ba325f9fd211d73ca75cd9cb3e735d25bba83fd584a25a9acb56347422
 
-uvicorn==0.54.0 \
-    --hash=sha256:23ba001af203588fa0914378e004d36975929eddd45428e8fda9d24d45ec04e6
+uvicorn==0.55.0 \
+    --hash=sha256:047c63d08d76222456d696d5dcac6a3df7c07f74211f41f29074b2c91b7fe1c6
 
 uvloop==0.23.0 \
     --hash=sha256:17f16b1b495e6762d4a24978046dafcd518c69416a51defa33e25a10bea75fc3 \
