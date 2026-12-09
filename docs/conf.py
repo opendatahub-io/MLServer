@@ -24,7 +24,7 @@ html_title = "MLServer Documentation"
 author = "Seldon Technologies and Open Data Hub"
 
 # The full version, including alpha/beta/rc tags
-release = "1.7.1+rhaiv.11"
+release = "1.7.1+rhaiv.16"
 
 
 # -- General configuration ---------------------------------------------------

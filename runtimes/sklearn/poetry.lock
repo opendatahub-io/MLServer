@@ -394,7 +394,7 @@ files = [
 
 [[package]]
 name = "mlserver"
-version = "1.7.1+rhaiv.11"
+version = "1.7.1+rhaiv.16"
 description = "MLServer"
 optional = false
 python-versions = ">=3.11,<3.13"
