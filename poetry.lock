@@ -1977,7 +1977,7 @@ dev = ["absl-py", "pyink", "pylint (>=2.6.0)", "pytest", "pytest-xdist"]
 
 [[package]]
 name = "mlserver-lightgbm"
-version = "1.7.1+rhaiv.11"
+version = "1.7.1+rhaiv.16"
 description = "LightGBM runtime for MLServer"
 optional = false
 python-versions = ">=3.11,<3.13"
@@ -1996,7 +1996,7 @@ url = "runtimes/lightgbm"
 
 [[package]]
 name = "mlserver-onnx"
-version = "1.7.1+rhaiv.11"
+version = "1.7.1+rhaiv.16"
 description = "ONNX runtime for MLServer"
 optional = false
 python-versions = ">=3.11,<3.13"
@@ -2020,7 +2020,7 @@ url = "runtimes/onnx"
 
 [[package]]
 name = "mlserver-sklearn"
-version = "1.7.1+rhaiv.11"
+version = "1.7.1+rhaiv.16"
 description = "Scikit-Learn runtime for MLServer"
 optional = false
 python-versions = ">=3.11,<3.13"
@@ -2039,7 +2039,7 @@ url = "runtimes/sklearn"
 
 [[package]]
 name = "mlserver-xgboost"
-version = "1.7.1+rhaiv.11"
+version = "1.7.1+rhaiv.16"
 description = "XGBoost runtime for MLServer"
 optional = false
 python-versions = ">=3.11,<3.13"
