@@ -379,8 +379,19 @@ class TestHealthEndpointFilter:
         from mlserver.rest.logging import HealthEndpointFilter
 
         f = HealthEndpointFilter()
-        record = self._make_record("127.0.0.1:8080", "GET", "/v2/models/my-%6dodel/ready")
+        record = self._make_record(
+            "127.0.0.1:8080", "GET", "/v2/models/my-%6dodel/ready"
+        )
         assert f.filter(record) is False
+
+    def test_logs_encoded_ready_in_query_string(self):
+        from mlserver.rest.logging import HealthEndpointFilter
+
+        f = HealthEndpointFilter()
+        record = self._make_record(
+            "127.0.0.1:8080", "GET", "/v2/models/foo?x=%2Fready", "1.1", 200
+        )
+        assert f.filter(record) is True
 
     def test_suppresses_model_ready(self):
         from mlserver.rest.logging import HealthEndpointFilter

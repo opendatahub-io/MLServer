@@ -25,13 +25,17 @@ class HealthEndpointFilter(logging.Filter):
         return None
 
     @staticmethod
-    def _is_health_probe_path(path: str) -> bool:
-        # Uvicorn >= 0.55 logs the request target as the client sent it,
-        # so percent-encoded paths must be decoded before matching.
-        decoded_path = unquote(path)
+    def _is_health_probe_path(request_target: str) -> bool:
+        # Uvicorn >= 0.55 logs the request target as the client sent it, so
+        # percent-encoded paths must be decoded before matching. The query
+        # string is split off first so it cannot spoof a probe path.
+        request_path, _, _ = request_target.partition("?")
+        decoded_path = unquote(request_path)
         if decoded_path in ("/v2/health/live", "/v2/health/ready"):
             return True
-        return decoded_path.endswith("/ready") and decoded_path.startswith("/v2/models/")
+        return decoded_path.endswith("/ready") and decoded_path.startswith(
+            "/v2/models/"
+        )
 
     def filter(self, record: logging.LogRecord) -> bool:
         if not isinstance(record.args, tuple):
