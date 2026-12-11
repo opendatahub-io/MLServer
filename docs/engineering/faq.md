@@ -77,7 +77,15 @@ curl -X POST http://localhost:8080/v2/repository/models/my-model/load
 curl -X POST http://localhost:8080/v2/repository/models/my-model/unload
 ```
 
-Reloading an already-loaded version prepares a replacement while the current instance remains selected. A failed preparation leaves the current instance in place. If every worker in its pool loses serving eligibility during recovery, the model can temporarily report unavailable even though its lifecycle flag still says loaded.
+Reloading an already-loaded version closes new inference admissions for that
+instance and drains accepted requests before preparing its replacement. The
+current instance remains selected until publication. A drain timeout or failed
+preparation leaves it in place, and serving resumes where its state is confirmed
+safe. A worker-backed replacement accepts new inference after its pool confirms
+the switch on the workers. If every worker in its pool loses serving eligibility
+during recovery, the model can temporarily report unavailable even though its
+lifecycle flag still says loaded. See the
+[inference draining policy](api.md#draining-inference-during-model-changes-and-shutdown).
 
 ---
 
@@ -85,9 +93,10 @@ Reloading an already-loaded version prepares a replacement while the current ins
 
 ### How does parallel inference work?
 
-When `parallel_workers > 1`, MLServer spawns separate Python processes for inference.
-Each worker loads its own copy of the model, bypassing the GIL for CPU-bound workloads.
-The main process dispatches requests to workers via multiprocessing queues.
+A positive server-level `parallel_workers` value sets the number of worker
+processes per pool. Each worker loads a copy of every model assigned to its
+pool. The main process dispatches requests to those workers. Set the server
+value to `0` to run inference in the main process.
 
 ### What is adaptive batching?
 
@@ -121,8 +130,19 @@ Check these in order:
 
 ### gRPC requests fail with RESOURCE_EXHAUSTED
 
-The default gRPC message size limit may be too small for your payloads.
-Set `grpc_max_message_length` in `settings.json`:
+Check the error details to identify which limit the request hit:
+
+- `Inference work capacity exhausted` means the model's pool has reached its
+  outstanding request limit.
+- `Inference input capacity exhausted` means the server has no room for
+  another input reservation.
+- `Inference input exceeds … bytes` means the call exceeded the configured
+  inference input limit. For a stream, MLServer counts the serialized bytes
+  across all messages it consumes.
+
+See the [inference admission settings](../reference/settings.md#inference-admission-limits)
+for these limits. If the details identify a gRPC transport message-size limit,
+configure `grpc_max_message_length` in `settings.json`:
 
 ```json
 {
@@ -130,7 +150,7 @@ Set `grpc_max_message_length` in `settings.json`:
 }
 ```
 
-This sets the limit to 100 MB (value is in bytes).
+This sets the transport limit to 100 MiB per message.
 
 ### How do I debug inference errors?
 
@@ -141,8 +161,9 @@ This sets the limit to 100 MB (value is in bytes).
 
 ### Models load slowly in parallel mode
 
-Each parallel worker loads its own copy of the model sequentially.
-Loading time scales linearly with `parallel_workers`.
+MLServer dispatches model loads concurrently to the workers in the model's
+pool. Each worker loads its own copy. Load time depends on the model and on
+competition for CPU, storage bandwidth, and device resources.
 For large models, consider:
 
 - Reducing `parallel_workers` and using adaptive batching instead

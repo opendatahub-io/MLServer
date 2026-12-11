@@ -18,10 +18,13 @@ class ModelMethods(Enum):
 
 
 class ParallelModel(MLModel):
+    _dispatcher: Dispatcher
+
     def __init__(self, model: MLModel, dispatcher: Dispatcher):
         super().__init__(model.settings)
         self._on_load_complete: Callable[[], None] = lambda: None
         self._on_load_failed: Callable[[], None] = lambda: None
+        self._confirm_worker_swap: Callable[[], None] | None = None
         self._model = model
         self._dispatcher = dispatcher
         self._metadata: MetadataModelResponse | None = None
@@ -29,7 +32,7 @@ class ParallelModel(MLModel):
 
     @property
     def _is_serving(self) -> bool:
-        return self.ready and self._dispatcher.has_ready_workers
+        return super()._is_serving and self._dispatcher.has_ready_workers
 
     def _load_complete(self) -> None:
         self._on_load_complete()
