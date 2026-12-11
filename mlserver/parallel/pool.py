@@ -124,13 +124,10 @@ class WorkerRegistry:
 
 class InferencePool:
     """
-    The InferencePool class represents a pool of workers where we can run
-    inference on.
+    Manage worker processes that each load the models assigned to this pool.
 
-    Under the hood, it's responsible for managing a pool of multiprocessing
-    workers, where the model is loaded.
-    This approach lets MLServer work around the GIL to make sure that inference
-    can occur in parallel across multiple models or instances of a model.
+    The pool copies the server settings at construction and uses that copy
+    for initial and replacement workers.
     """
 
     # Shared counter across all instances - created on first use (lazy init
@@ -186,7 +183,7 @@ class InferencePool:
         self._quarantined_workers: dict[int, Worker] = {}
         self._retired_models: WeakSet[MLModel] = WeakSet()
         self._operation_lock = asyncio.Lock()
-        self._settings = settings
+        self._settings = settings.model_copy(deep=True)
         self._response_queue: Queue[ModelResponseMessage] | None = None
         self._owned_dispatcher: Dispatcher | None = None
         self._transport_directory: TemporaryDirectory[str] | None = None
@@ -595,12 +592,19 @@ class InferencePool:
                 raise InferencePoolUnavailable(self.name)
             self._retired_models.discard(model)
             parallel_model = self._wrap(model)
-            if _model_load_hook.get() is not None:
+            hook = _model_load_hook.get()
+            if hook is not None:
                 # The pool hook is preparation, not frontend publication. Replay
                 # waits for the registry to finish every subsequent hook as well.
                 self._staged[parallel_model] = (
                     asyncio.get_running_loop().create_future()
                 )
+                if reload and hook.load_owner is not None:
+                    # Workers keep selecting the old version until their unload
+                    # update promotes the prepared replacement.
+                    parallel_model._confirm_worker_swap = (
+                        hook.load_owner.require_worker_swap()
+                    )
                 parallel_model._on_load_complete = lambda: self._commit_model(
                     parallel_model, reload
                 )
@@ -677,7 +681,14 @@ class InferencePool:
             model_settings=model.settings,  # type: ignore
             rollback=rollback,
         )
-        await self._dispatch_owned(unload_message)
+        await self._dispatch_owned(
+            unload_message,
+            on_confirmed=(
+                pending_model._confirm_worker_swap
+                if isinstance(pending_model, ParallelModel) and not rollback
+                else None
+            ),
+        )
 
         # Wrap the model in the ParallelModel class so that the main process
         # does not load/unload the model (only done on workers)
@@ -705,7 +716,11 @@ class InferencePool:
                 self._recovery_task = None
 
     async def _dispatch_owned(
-        self, message: ModelUpdateMessage, candidate: MLModel | None = None
+        self,
+        message: ModelUpdateMessage,
+        candidate: MLModel | None = None,
+        *,
+        on_confirmed: Callable[[], None] | None = None,
     ) -> None:
         # A frontend deadline cannot cancel an update already delivered to an
         # independent process. Keep the response waiter until it settles.
@@ -761,6 +776,20 @@ class InferencePool:
             self._dispatcher.register_load_settlement(message.id, late_settled)
 
         dispatch = asyncio.create_task(self._dispatcher.dispatch_update(message))
+        if on_confirmed is not None:
+            # The caller may time out while the broadcast is still in flight.
+            # Only its confirmed result can release this generation's gate.
+            def confirm_worker_swap(
+                done: asyncio.Task[DispatchUpdateSettlement],
+            ) -> None:
+                if (
+                    not done.cancelled()
+                    and done.exception() is None
+                    and done.result().primary_error is None
+                ):
+                    on_confirmed()
+
+            dispatch.add_done_callback(confirm_worker_swap)
         settlement: DispatchUpdateSettlement | None = None
         try:
             settlement = await asyncio.shield(dispatch)
@@ -811,10 +840,10 @@ class InferencePool:
         message: ModelUpdateMessage,
         observers: _RecoveryObservers | None = None,
     ) -> None:
-        self._quarantined_workers.update(self._dispatcher._ready_workers)
+        # Selection can run on a foreign prediction loop. Capture and withdraw
+        # the routing snapshot under the same lock used to select a worker.
+        self._quarantined_workers.update(self._dispatcher.pause_routing())
         logger.debug("Starting model-update recovery on %s", self.name)
-        self._dispatcher._ready_workers.clear()
-        self._dispatcher._reset_round_robin()
         previous = self._recovery_task
 
         async def recover():
@@ -1135,6 +1164,7 @@ class InferencePool:
                     )
                 if worker.exitcode is None:
                     raise RuntimeError(f"Worker {pid} has not confirmed exit")
+                self._dispatcher.confirm_worker_exit(worker)
                 await worker.retire_queues(self._settings.parallel_workers_timeout)
                 self._closing_workers.pop(id(worker), None)
             except (Exception, asyncio.CancelledError) as error:

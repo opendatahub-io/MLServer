@@ -7,6 +7,16 @@ class MLServerError(Exception):
         self.status_code = status_code
 
 
+class InferenceOverloaded(MLServerError):
+    def __init__(self, message: str):
+        super().__init__(message, status.HTTP_429_TOO_MANY_REQUESTS)
+
+
+class InferencePayloadTooLarge(MLServerError):
+    def __init__(self, limit: int):
+        super().__init__(f"Inference input exceeds {limit} bytes", 413)
+
+
 class InvalidModelURI(MLServerError):
     def __init__(self, name: str, model_uri: str | None = None):
         msg = f"Invalid URI specified for model {name}"
@@ -32,6 +42,14 @@ class ModelNotReady(MLServerError):
             msg = f"Model {name} with version {version} is not ready yet."
 
         super().__init__(msg, status.HTTP_400_BAD_REQUEST)
+
+
+class ModelDraining(MLServerError):
+    def __init__(self, name: str, version: str | None = None) -> None:
+        target = name if version is None else f"{name} (version {version})"
+        super().__init__(
+            f"Model {target} is draining.", status.HTTP_503_SERVICE_UNAVAILABLE
+        )
 
 
 class ModelLoadError(MLServerError):

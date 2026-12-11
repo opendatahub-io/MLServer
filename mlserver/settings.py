@@ -162,7 +162,7 @@ def _assert_trusted_runtime_import_path(import_path: str) -> None:
 
 # Conditionally imported due to cyclic dependencies
 if TYPE_CHECKING:
-    from ..model import MLModel
+    from .model import MLModel
 
 
 @contextmanager
@@ -348,15 +348,38 @@ class Settings(BaseSettings):
     precedence over the level set by ``debug``.
     """
 
-    parallel_workers: int = DEFAULT_PARALLEL_WORKERS
-    """When parallel inference is enabled, number of workers to run inference
-    across."""
+    parallel_workers: int = Field(default=DEFAULT_PARALLEL_WORKERS, ge=0)
+    """Number of inference workers per pool. The default is one. Zero runs
+    inference in the main server process. Negative values are invalid."""
 
     parallel_inference_transport: Literal["queue", "zmq"] = "queue"
     """Inference IPC transport; ZeroMQ is provided by the PyZMQ dependency.
 
     Model-control messages retain multiprocessing queues in either mode.
     """
+
+    inference_max_outstanding_per_pool: int | None = Field(default=None, gt=0)
+    """Maximum outstanding logical inference requests per pool, or disabled."""
+
+    inference_input_budget_bytes: int | None = Field(default=None, gt=0)
+    """Server-wide budget for reserved inference input bytes, or disabled."""
+
+    inference_max_input_bytes: int | None = Field(default=None, gt=0)
+    """Input reservation per REST request or gRPC call, or disabled."""
+
+    @model_validator(mode="after")
+    def _validate_inference_input_budget(self) -> "Settings":
+        budget, limit = (
+            self.inference_input_budget_bytes,
+            self.inference_max_input_bytes,
+        )
+        if (budget is None) != (limit is None):
+            raise ValueError("Set both inference input byte limits together")
+        if budget is not None and limit is not None and limit > budget:
+            raise ValueError(
+                "The inference input reservation exceeds the server budget"
+            )
+        return self
 
     parallel_workers_timeout: int = 5
     """Grace timeout to wait until the workers shut down when stopping MLServer."""
@@ -366,7 +389,21 @@ class Settings(BaseSettings):
     )
     """Maximum time in seconds for an accepted model lifecycle operation.
 
-    The timeout starts after the operation's top-level lock is acquired.
+    The deadline starts after the operation's top-level lock is acquired
+    and includes any inference drain before a model change.
+    """
+
+    shutdown_drain_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
+    """Seconds to wait for accepted inference across all models at server shutdown."""
+
+    shutdown_cleanup_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
+    """Seconds for retained inference cleanup after transport and worker shutdown.
+
+    Expiry reports failed shutdown rather than successful resource completion.
+    This deadline is independent of the inference drain and model operations.
+    It bounds the server's cleanup wait, not CLI or process termination.
+    asyncio.run() still cancels and joins pending tasks; finalizers which defer
+    cancellation can keep the CLI alive beyond this timeout.
     """
 
     worker_start_timeout: float = Field(default=DEFAULT_WORKER_START_TIMEOUT, gt=0)
@@ -662,7 +699,8 @@ class ModelParameters(BaseSettings):
     model."""
 
     inference_pool_gid: str | None = None
-    """Inference pool group id to be used to serve this model."""
+    """Group ID for this model's inference pool. For a custom environment,
+    the environment identity and group ID together determine the pool."""
 
     autogenerate_inference_pool_gid: bool = False
     """Flag to autogenerate the inference pool group id for this model."""

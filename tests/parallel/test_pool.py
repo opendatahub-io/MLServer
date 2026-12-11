@@ -74,6 +74,17 @@ def startup_worker(mocker):
     return worker
 
 
+def test_pools_keep_independent_settings():
+    settings = Settings(parallel_workers=2, extensions=["one"])
+    default = InferencePool(settings)
+    named = InferencePool(settings, pool_gid="named")
+
+    named._settings.parallel_workers = 1
+    named._settings.extensions.append("two")
+    assert default._settings.parallel_workers == settings.parallel_workers == 2
+    assert default._settings.extensions == settings.extensions == ["one"]
+
+
 def test_workers_start(inference_pool: InferencePool, settings: Settings):
     assert len(inference_pool._workers) == settings.parallel_workers
     assert (
@@ -581,7 +592,8 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         finally:
             dispatch_finished.set()
 
-    dispatcher = Mock()
+    # Recovery now captures its routing snapshot through the dispatcher API.
+    dispatcher = Mock(pause_routing=Mock(return_value={}))
     dispatcher.dispatch_update = controlled_dispatch
     dispatcher._ready_workers = {}
     dispatcher._reset_round_robin = Mock()
@@ -651,6 +663,7 @@ async def test_worker_deadline_transfers_aggregate_deferred_observation(
     )
     dispatcher = Mock(
         _ready_workers={},
+        pause_routing=Mock(return_value={}),
         dispatch_update=mocker.AsyncMock(
             side_effect=[
                 DispatchUpdateSettlement(
@@ -694,7 +707,7 @@ async def test_task_group_preserves_deferred_load_observation(
         TimeoutError(), deadline_expired=True, settlement_pending=True
     )
     callbacks = []
-    dispatcher = Mock(_ready_workers={})
+    dispatcher = Mock(_ready_workers={}, pause_routing=Mock(return_value={}))
     dispatcher.register_load_settlement.side_effect = (
         lambda key, callback: callbacks.append(callback)
     )

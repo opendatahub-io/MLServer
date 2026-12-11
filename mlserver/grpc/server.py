@@ -8,7 +8,11 @@ from ..tracing import get_tracer_provider
 
 from .servicers import InferenceServicer
 from .dataplane_pb2_grpc import add_GRPCInferenceServiceServicer_to_server
-from .interceptors import LoggingInterceptor, PromServerInterceptor
+from .interceptors import (
+    InferenceInputInterceptor,
+    LoggingInterceptor,
+    PromServerInterceptor,
+)
 from .logging import logger
 
 from opentelemetry.instrumentation.grpc import aio_server_interceptor, filters
@@ -68,6 +72,9 @@ class GRPCServer:
                 )
             )
 
+        if self._settings.inference_input_budget_bytes is not None:
+            self._interceptors.append(InferenceInputInterceptor(self._data_plane))
+
         self._server = aio.server(
             ThreadPoolExecutor(max_workers=DefaultGrpcWorkers),
             interceptors=list(self._interceptors),
@@ -116,6 +123,8 @@ class GRPCServer:
         await self._server.wait_for_termination()
 
     async def stop(self, sig: int | None = None):
+        if not hasattr(self, "_server"):
+            return
         logger.info("Waiting for gRPC server shutdown")
         # TODO: Read from config
         await self._server.stop(grace=5)
