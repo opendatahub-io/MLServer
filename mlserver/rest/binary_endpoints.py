@@ -24,6 +24,7 @@ from fastapi.responses import Response as FastAPIResponse
 from contextlib import ExitStack
 from ..types import InferenceRequest, InferenceResponse
 from ..handlers import DataPlane
+from ..codecs.json import json_compact_floats_scope
 from ..utils import insert_headers, extract_headers
 
 from .binary import (
@@ -50,9 +51,7 @@ from .worker import (
 # are dropped before the response is constructed: a model's
 # ``content-type`` must not relabel a binary frame as JSON, and an echoed
 # ``inference-header-content-length`` must not fork into two values.
-_TRANSPORT_OWNED_HEADERS = frozenset(
-    {"content-type", "content-length", "inference-header-content-length"}
-)
+from .utils import _TRANSPORT_OWNED_HEADERS
 
 
 def encode_worker_binary_reply(
@@ -132,10 +131,17 @@ class BinaryTensorEndpoints:
         data_plane: DataPlane,
         json_infer: Optional[JsonInfer] = None,
         worker_binary: bool = False,
+        compact_floats: bool | None = None,
     ):
         self._data_plane = data_plane
         self._json_infer = json_infer
         self._worker_binary = worker_binary
+        # The dispatching app's compact-floats opt-in, forwarded to
+        # the worker on the binary dispatch path — the worker renders
+        # inline-JSON outputs for binary requests, so it must honour
+        # THIS app's setting (None: not specified — the worker keeps
+        # its process default).
+        self._compact_floats = compact_floats
 
     async def infer(
         self,
@@ -143,31 +149,37 @@ class BinaryTensorEndpoints:
         model_name: str,
         model_version: str | None = None,
     ) -> FastAPIResponse:
-        headers = dict(request.headers)
+        # Task-scoped; every rendering path below completes before return.
+        with json_compact_floats_scope(self._compact_floats):
+            headers = dict(request.headers)
 
-        if is_binary_request(headers):
-            return await self._infer_binary(request, headers, model_name, model_version)
+            if is_binary_request(headers):
+                return await self._infer_binary(
+                    request, headers, model_name, model_version
+                )
 
-        if self._json_infer is not None:
-            body = await self._read_body(request)
-            # Single-byte prefilters keep ordinary JSON delegation cheap:
-            # the multi-byte marker searches cost ~16 ms of frontend CPU
-            # on a 15 MB numeric body, while the memchr-based single-byte
-            # scans short-circuit them (measured ~0.26 ms). Both markers
-            # contain their prefilter byte, so the predicate is unchanged.
-            has_binary_marker = b"_" in body and _BINARY_OUTPUT_MARKER in body
-            has_unicode_marker = b"\\" in body and _JSON_ESCAPE_MARKER in body
-            if not has_binary_marker and not has_unicode_marker:
-                # No binary-output negotiation in this request: keep the
-                # worker-side JSON processing path.
-                return await self._json_infer(request, model_name, model_version)
-            # The client may request binary outputs, which the worker
-            # path cannot produce — handle locally instead of delegating.
-            return await self._infer_json(
-                request, headers, model_name, model_version, body=body
-            )
+            if self._json_infer is not None:
+                body = await self._read_body(request)
+                # Single-byte prefilters keep ordinary JSON delegation
+                # cheap: the multi-byte marker searches cost ~16 ms of
+                # frontend CPU on a 15 MB numeric body, while the
+                # memchr-based single-byte scans short-circuit them
+                # (measured ~0.26 ms). Both markers contain their
+                # prefilter byte, so the predicate is unchanged.
+                has_binary_marker = b"_" in body and _BINARY_OUTPUT_MARKER in body
+                has_unicode_marker = b"\\" in body and _JSON_ESCAPE_MARKER in body
+                if not has_binary_marker and not has_unicode_marker:
+                    # No binary-output negotiation in this request: keep
+                    # the worker-side JSON processing path.
+                    return await self._json_infer(request, model_name, model_version)
+                # The client may request binary outputs, which the worker
+                # path cannot produce — handle locally instead of
+                # delegating.
+                return await self._infer_json(
+                    request, headers, model_name, model_version, body=body
+                )
 
-        return await self._infer_json(request, headers, model_name, model_version)
+            return await self._infer_json(request, headers, model_name, model_version)
 
     async def _read_body(self, request: Request) -> bytes:
         """Read the request body, mapping read errors to a JSON 400.
@@ -295,6 +307,7 @@ class BinaryTensorEndpoints:
                     model_version=model.version,
                     method_name=RAW_INFER_METHOD,
                     method_args=[body, headers],
+                    compact_floats=self._compact_floats,
                 )
                 try:
                     response = await model._dispatcher.dispatch_request(message)
@@ -369,9 +382,17 @@ class BinaryTensorEndpoints:
         }
 
         if wants_binary:
-            body, header_length = encode_binary_response(
-                inference_response, default_binary, per_output
-            )
+            try:
+                body, header_length = encode_binary_response(
+                    inference_response, default_binary, per_output
+                )
+            except BinaryTensorError as error:
+                # A model output that cannot be represented under its declared datatype
+                # is a model error, not a client error: surface it as a structured 500
+                # instead of silently downgrading the negotiated binary output to inline
+                # JSON whose values no longer match the declaration (protocol-invalid
+                # for binary clients reading typed chunks).
+                raise HTTPException(status_code=500, detail=error.detail)
             response_headers["Inference-Header-Content-Length"] = str(header_length)
             return FastAPIResponse(
                 content=body,

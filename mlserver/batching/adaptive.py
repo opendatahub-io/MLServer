@@ -24,7 +24,12 @@ from ..types import (
     InferenceRequest,
     InferenceResponse,
 )
-from ..utils import generate_uuid, schedule_with_callback, get_wrapped_method
+from ..utils import (
+    ThrottledWarning,
+    generate_uuid,
+    schedule_with_callback,
+    get_wrapped_method,
+)
 from .. import metrics
 
 from .requests import BatchedRequests
@@ -44,12 +49,44 @@ class InvalidBatchingMethod(MLServerError):
         super().__init__(msg)
 
 
+# Warning throttle: a flood of malformed batches (or non-convertible tensors) must not
+# log per occurrence — one warning per window, with the suppressed count carried into
+# the next one. Tests fire the first occurrence, which always logs.
+_WARN_WINDOW_SECONDS = 60.0
+
+
+def _warn_batch_merge_failed(
+    throttle: ThrottledWarning,
+    model_name: str,
+    err: BaseException,
+    count: int,
+    ids: str,
+) -> None:
+    """Log a failed batch merge at most once per window. Type name
+    only: the exception message carries the offending payload's value
+    (e.g. a failed dtype conversion quotes the input), which must not
+    land in logs. The internal IDs are server-generated."""
+    throttle.warn(
+        "Batch merge failed for model '%s' (%s); retrying the %d "
+        "requests in this batch (%s) individually",
+        model_name,
+        type(err).__name__,
+        count,
+        ids,
+    )
+
+
 class AdaptiveBatcher:
     def __init__(self, model: MLModel):
         self._model = model
 
         self._max_batch_size = model.settings.max_batch_size
         self._max_batch_time = model.settings.max_batch_time
+
+        # Per-batcher throttle: a merge-failure flood on one model must
+        # not suppress a distinct failure on another model sharing the
+        # process into the same 60s window.
+        self._merge_warn_throttle = ThrottledWarning(_WARN_WINDOW_SECONDS)
 
         # Save predict function before it gets decorated
         self._predict_fn = model.predict
@@ -58,8 +95,21 @@ class AdaptiveBatcher:
         self._async_responses: dict[str, Future[InferenceResponse]] = {}
         self._request_uses: dict[str, InferenceUses] = {}
         self._queued_releases: dict[str, Callable[[], None]] = {}
+        # Per-request compact_floats at enqueue time — the batch
+        # collector task inherits the starter's context, so co-batched
+        # requests' overrides are invisible without this save.
+        self._request_compact: dict[str, bool] = {}
         self._batching_task = None
         metrics.register("batch_request_queue", "counter of request queue batch size")
+
+    def _model_metadata(self) -> dict:
+        """The model's input metadata index (name -> MetadataTensor).
+
+        The same map MLModel.decode uses for codec selection, read
+        through the model's own index so runtime metadata updates are
+        tracked: the merge needs the input's effective codec to
+        normalize by the boundaries that codec decodes with."""
+        return getattr(self._model, "_inputs_index", None) or {}
 
     @classmethod
     def get_batcher(cls, model: MLModel) -> "AdaptiveBatcher | None":
@@ -123,6 +173,12 @@ class AdaptiveBatcher:
         async_response = loop.create_future()
         self._async_responses[internal_id] = async_response
         self._request_uses[internal_id] = current_inference_uses()
+        # Save this request's compact_floats at enqueue time — the
+        # collector task inherits the starter request's ContextVar, so
+        # co-batched overrides are invisible without this snapshot.
+        from ..codecs.json import json_compact_floats_enabled
+
+        self._request_compact[internal_id] = json_compact_floats_enabled()
 
         return internal_id, async_response
 
@@ -140,6 +196,7 @@ class AdaptiveBatcher:
         finally:
             self._async_responses.pop(internal_id, None)
             self._request_uses.pop(internal_id, None)
+            self._request_compact.pop(internal_id, None)
 
     def _start_batcher_if_needed(self):
         if self._batching_task is not None:
@@ -196,14 +253,36 @@ class AdaptiveBatcher:
             for internal_id in batched.inference_requests
             for use in self._request_uses.get(internal_id, ())
         )
+        # If ANY co-batched request needs compact rendering, preserve
+        # the FP32 ndarray root for the whole batch (the size gate
+        # reads the ContextVar); each renderer applies its own setting
+        # at the wire boundary.
+        compact_any = any(
+            self._request_compact.get(internal_id, False)
+            for internal_id in batched.inference_requests.keys()
+        )
         with use_inference(uses):
+            if compact_any:
+                from ..codecs.json import json_compact_floats_scope
+
+                async def _predict_with_compact():
+                    with json_compact_floats_scope(True):
+                        return await self._predict_fn(batched.merged_request)
+
+                predict_coro = _predict_with_compact()
+            else:
+                predict_coro = self._predict_fn(batched.merged_request)
             task = schedule_with_callback(
-                self._predict_fn(batched.merged_request),
+                predict_coro,
                 partial(self._predict_callback, batched),
             )
             own_inference_task(task)
 
     def _predict_callback(self, batched: BatchedRequests, predict_task: Task):
+        # Prediction and split failures apply to every waiter — the
+        # merge-retry isolation covers MERGE failures only. A batched
+        # model that errors on the merged request is an atomic failure
+        # for the whole set.
         try:
             batched_response = predict_task.result()
             responses = batched.split_response(batched_response)
@@ -260,7 +339,56 @@ class AdaptiveBatcher:
                     and not future.done()
                 }
                 if pending:
-                    yield BatchedRequests(pending)
+                    # A merge failure must not fail VALID requests
+                    # co-batched with the malformed one (CWE-400), nor
+                    # propagate (that would kill the batching task and
+                    # fail every pending future). Retry each request as
+                    # its own batch: only a request whose OWN input
+                    # cannot be served then fails.
+                    try:
+                        batched = BatchedRequests(
+                            pending, metadata_inputs=self._model_metadata()
+                        )
+                    except Exception as err:
+                        _warn_batch_merge_failed(
+                            self._merge_warn_throttle,
+                            self._model.name,
+                            err,
+                            len(pending),
+                            ", ".join(pending.keys()),
+                        )
+                        if len(pending) == 1:
+                            # A singleton that cannot even merge alone is
+                            # malformed input: fail only this request.
+                            self._fail_future(next(iter(pending)), err)
+                            continue
+                        retry_batches = []
+                        for internal_id in list(pending):
+                            try:
+                                retry_batches.append(
+                                    BatchedRequests(
+                                        {internal_id: pending[internal_id]},
+                                        metadata_inputs=self._model_metadata(),
+                                    )
+                                )
+                            except Exception as singleton_err:
+                                self._fail_future(internal_id, singleton_err)
+                        for retry_batch in retry_batches:
+                            yield retry_batch
+                            # Clear the loop variable immediately after
+                            # handoff: it holds the last singleton across
+                            # generator cycles (frames share local scope).
+                            del retry_batch
+                        # Clear the container reference: the prediction
+                        # owns the retry batches; a retained list held
+                        # payload references across generator cycles.
+                        del retry_batches
+                        continue
+                    yield batched
+                    # The prediction owns this batch; the collector
+                    # drops the reference so payload lifetime follows
+                    # the queue ownership released in the finally below.
+                    del batched
             finally:
                 # Drop the collector's payload references before returning
                 # capacity. The prediction already owns any surviving inputs.
@@ -276,6 +404,12 @@ class AdaptiveBatcher:
 
         async with asyncio.timeout(timeout):
             return await self._requests.get()
+
+    def _fail_future(self, internal_id: str, error: Exception) -> None:
+        """Fail a request's future, only if it is still pending."""
+        future = self._async_responses.get(internal_id)
+        if future is not None and not future.done():
+            future.set_exception(error)
 
 
 def adaptive_batching(f: Callable[[InferenceRequest], Awaitable[InferenceResponse]]):
