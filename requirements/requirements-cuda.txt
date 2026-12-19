@@ -18,8 +18,8 @@ annotated-types==0.8.0 \
 anyio==4.16.0 \
     --hash=sha256:40f26ac29992b45f76d64a00fcf446f6589b2ebacd877b744cac0071df1aebee
 
-asgiref==3.13.0 \
-    --hash=sha256:4d6d3c7297907257f7ed128cfae7c06ef6ab970f2a3f29c0fb13b2cccd7403a5
+asgiref==3.14.0 \
+    --hash=sha256:f2ea5c0f7b89a980bc60bafdf9c4d493c5887ca62e5ef2df82dee0749e4bd1c4
 
 click==8.5.1 \
     --hash=sha256:fb64396c60624803d992640e78af9dc5950429dd885e92d2b06a440ef73f9b43
@@ -27,21 +27,21 @@ click==8.5.1 \
 fastapi==0.136.3 \
     --hash=sha256:0b118d7ba1b022f00a0d454d9c21692305331b2d1fd7e64febc4ea02c1f60008
 
-flatbuffers==25.12.19 \
-    --hash=sha256:0c52cc146b9249d4459f8854c200a235bcebd416333dd476591c18f57e733098
+flatbuffers==26.12.11 \
+    --hash=sha256:804f95052aa810e53c4b5455e83436e41b88c9e668f52b80f024383c6c102610
 
 googleapis-common-protos==1.76.0 \
     --hash=sha256:f1949c23c49efccda9b63c81a61798182e8c983b9ef1e80dfde0db546535711a
 
-grpcio==1.86.0 \
-    --hash=sha256:07af63a8c059dc21bcc0b9e4d1e4fbb4cc0569e7831cd201cc3c5391f4f3056c \
-    --hash=sha256:d8772096e9e9a86902a0568d15a2861c0939457820b7aa942dd55c680ae26521
+grpcio==1.86.1 \
+    --hash=sha256:8c4f09ac58d6ac52dc009a3f7d203230b3af94a5ab3d7433d96a0b722f56182e \
+    --hash=sha256:e5c9ffea6260a879975f75c07cc32ece1c96b46fe35efd872e3b44537b9bacb8
 
 h11==0.16.0 \
     --hash=sha256:4daf6305cdc9f5c6eb022ebe4e08a82798b28a5ead544ad05d0d44e88d808bb6
 
-idna==3.21 \
-    --hash=sha256:01e4ad17cd1d3cc1a8e80637ee24b7e2149c100ee3891be928845ba461cb0a99
+idna==3.22 \
+    --hash=sha256:a1eabc391dbeb1960568e5f01e86c26bdb0a3ebd35aa5f84e633cbcdcbab7810
 
 ml-dtypes==0.7.0 \
     --hash=sha256:92ef3a7c1608f1f03547920bad24cc0c485f7c5a2e95aa51c372601761a3c9ac \
@@ -157,8 +157,8 @@ typing-inspection==0.4.5 \
 tzdata==2026.6 \
     --hash=sha256:2a9cc95c0a3956040dfdf3f4ef0dc66ddfc50f376abf8ac813f3eae15044eaf6
 
-uvicorn==0.56.0 \
-    --hash=sha256:5ef6a0513816f43cd6077cf885398e5400d291ee6d98d62d8fd393f6451bfcb4
+uvicorn==0.57.0 \
+    --hash=sha256:c87c546a65e1fc52758d3f2b2705a7fee9f58d4d898390707bd477606308e06a
 
 uvloop==0.24.0 \
     --hash=sha256:1ebe9fde8620bd27e429c8bebcd318eed51e5ea0beafde8664cb01827be0d4c6 \
